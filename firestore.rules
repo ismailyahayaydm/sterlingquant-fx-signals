@@ -1,0 +1,205 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidPair(pair) {
+      return pair in ['GBP/USD', 'EUR/USD', 'USD/JPY', 'USD/CAD', 'AUD/USD'];
+    }
+
+    function isValidDirection(dir) {
+      return dir in ['BUY', 'SELL'];
+    }
+
+    function isValidSession(session) {
+      return session in ['LONDON', 'NEW_YORK', 'OFF_SESSION'];
+    }
+
+    function isValidOutcome(status) {
+      return status in ['PENDING', 'ACTIVE', 'TP1_BE', 'TP2_HIT', 'SL_HIT', 'EXPIRED', 'CANCELLED'];
+    }
+
+    function isTerminalOutcome(status) {
+      return status in ['TP2_HIT', 'SL_HIT', 'EXPIRED', 'CANCELLED'];
+    }
+
+    function isValidTraderProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'defaultRiskPct', 'preferredTimeframe', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'defaultRiskPct', 'preferredTimeframe', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 80
+        && data.email is string
+        && data.email.size() >= 3
+        && data.email.size() <= 160
+        && data.defaultRiskPct is number
+        && data.defaultRiskPct >= 0.1
+        && data.defaultRiskPct <= 5.0
+        && data.preferredTimeframe in ['M5', 'M15', 'H1', 'H4']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTradeJournalEntry(data, userId, entryId) {
+      return data.keys().hasAll(['id', 'ownerId', 'pair', 'direction', 'entryMode', 'entryPrice', 'stopLoss', 'takeProfit1', 'takeProfit2', 'outcome', 'pnlPips', 'rMultiple', 'session', 'notes', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'pair', 'direction', 'entryMode', 'entryPrice', 'stopLoss', 'takeProfit1', 'takeProfit2', 'outcome', 'pnlPips', 'rMultiple', 'session', 'notes', 'signalId', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.id == entryId
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && isValidPair(data.pair)
+        && isValidDirection(data.direction)
+        && data.entryMode in ['M15_CONFIRMED', 'M5_CONFIRMED', 'MANUAL']
+        && data.entryPrice is number && data.entryPrice > 0
+        && data.stopLoss is number && data.stopLoss > 0
+        && data.takeProfit1 is number && data.takeProfit1 > 0
+        && data.takeProfit2 is number && data.takeProfit2 > 0
+        && isValidOutcome(data.outcome)
+        && data.pnlPips is number
+        && data.rMultiple is number
+        && isValidSession(data.session)
+        && data.notes is string && data.notes.size() <= 1000
+        && (!('signalId' in data) || (data.signalId is string && data.signalId.size() <= 128))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSignalSnapshot(data, userId, snapshotId) {
+      return data.keys().hasAll(['id', 'ownerId', 'pair', 'direction', 'classification', 'status', 'entryPrice', 'stopLoss', 'activeStopLoss', 'takeProfit1', 'takeProfit2', 'pnlPips', 'rMultiple', 'session', 'rationale', 'signalTimestamp', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'pair', 'direction', 'classification', 'status', 'entryPrice', 'stopLoss', 'activeStopLoss', 'takeProfit1', 'takeProfit2', 'pnlPips', 'rMultiple', 'session', 'rationale', 'signalTimestamp', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.id == snapshotId
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && isValidPair(data.pair)
+        && isValidDirection(data.direction)
+        && data.classification in ['M15 CONFIRMED', 'M5 CONFIRMED']
+        && isValidOutcome(data.status)
+        && data.entryPrice is number && data.entryPrice > 0
+        && data.stopLoss is number && data.stopLoss > 0
+        && data.activeStopLoss is number && data.activeStopLoss > 0
+        && data.takeProfit1 is number && data.takeProfit1 > 0
+        && data.takeProfit2 is number && data.takeProfit2 > 0
+        && data.pnlPips is number
+        && data.rMultiple is number
+        && isValidSession(data.session)
+        && data.rationale is string && data.rationale.size() <= 500
+        && data.signalTimestamp is number && data.signalTimestamp > 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId) && isVerified();
+      allow list: if false;
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isVerified()
+        && isValidTraderProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isVerified()
+        && isValidTraderProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'defaultRiskPct', 'preferredTimeframe', 'updatedAt']);
+      allow delete: if false;
+
+      match /journal/{entryId} {
+        allow get: if isValidId(userId) && isValidId(entryId) && isOwner(userId) && isVerified()
+          && existing().ownerId == request.auth.uid;
+        allow list: if isValidId(userId) && isOwner(userId) && isVerified()
+          && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(entryId)
+          && isOwner(userId) && isVerified()
+          && isValidTradeJournalEntry(incoming(), userId, entryId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if isValidId(userId) && isValidId(entryId)
+          && isOwner(userId) && isVerified()
+          && isValidTradeJournalEntry(incoming(), userId, entryId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && (
+            (
+              !isTerminalOutcome(existing().outcome)
+              && incoming().diff(existing()).affectedKeys().hasOnly(['outcome', 'pnlPips', 'rMultiple', 'notes', 'updatedAt'])
+            ) || (
+              isTerminalOutcome(existing().outcome)
+              && incoming().outcome == existing().outcome
+              && incoming().pnlPips == existing().pnlPips
+              && incoming().rMultiple == existing().rMultiple
+              && incoming().diff(existing()).affectedKeys().hasOnly(['notes', 'updatedAt'])
+            )
+          );
+        allow delete: if isValidId(userId) && isValidId(entryId)
+          && isOwner(userId) && isVerified()
+          && existing().ownerId == request.auth.uid;
+      }
+
+      match /signalSnapshots/{snapshotId} {
+        allow get: if isValidId(userId) && isValidId(snapshotId) && isOwner(userId) && isVerified()
+          && existing().ownerId == request.auth.uid;
+        allow list: if isValidId(userId) && isOwner(userId) && isVerified()
+          && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(snapshotId)
+          && isOwner(userId) && isVerified()
+          && isValidSignalSnapshot(incoming(), userId, snapshotId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if isValidId(userId) && isValidId(snapshotId)
+          && isOwner(userId) && isVerified()
+          && isValidSignalSnapshot(incoming(), userId, snapshotId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && !isTerminalOutcome(existing().status)
+          && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'activeStopLoss', 'pnlPips', 'rMultiple', 'updatedAt'])
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow delete: if isValidId(userId) && isValidId(snapshotId)
+          && isOwner(userId) && isVerified()
+          && existing().ownerId == request.auth.uid;
+      }
+    }
+  }
+}

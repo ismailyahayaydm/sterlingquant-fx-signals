@@ -1,0 +1,207 @@
+{
+  "entities": {
+    "TraderProfile": {
+      "title": "TraderProfile",
+      "description": "Authenticated trader profile and desk preferences isolated per user.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160
+        },
+        "defaultRiskPct": {
+          "type": "number"
+        },
+        "preferredTimeframe": {
+          "type": "string",
+          "enum": ["M5", "M15", "H1", "H4"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "email", "defaultRiskPct", "preferredTimeframe", "createdAt", "updatedAt"]
+    },
+    "TradeJournalEntry": {
+      "title": "TradeJournalEntry",
+      "description": "Saved trade journal entry recorded by an individual trader.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "pair": {
+          "type": "string",
+          "enum": ["GBP/USD", "EUR/USD", "USD/JPY", "USD/CAD", "AUD/USD"]
+        },
+        "direction": {
+          "type": "string",
+          "enum": ["BUY", "SELL"]
+        },
+        "entryMode": {
+          "type": "string",
+          "enum": ["M15_CONFIRMED", "M5_CONFIRMED", "MANUAL"]
+        },
+        "entryPrice": {
+          "type": "number"
+        },
+        "stopLoss": {
+          "type": "number"
+        },
+        "takeProfit1": {
+          "type": "number"
+        },
+        "takeProfit2": {
+          "type": "number"
+        },
+        "outcome": {
+          "type": "string",
+          "enum": ["PENDING", "ACTIVE", "TP1_BE", "TP2_HIT", "SL_HIT", "EXPIRED", "CANCELLED"]
+        },
+        "pnlPips": {
+          "type": "number"
+        },
+        "rMultiple": {
+          "type": "number"
+        },
+        "session": {
+          "type": "string",
+          "enum": ["LONDON", "NEW_YORK", "OFF_SESSION"]
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "signalId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "ownerId", "pair", "direction", "entryMode", "entryPrice", "stopLoss", "takeProfit1", "takeProfit2", "outcome", "pnlPips", "rMultiple", "session", "notes", "createdAt", "updatedAt"]
+    },
+    "SignalSnapshot": {
+      "title": "SignalSnapshot",
+      "description": "Cross-session mirrored strategy signal snapshot stored under user workspace.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "pair": {
+          "type": "string",
+          "enum": ["GBP/USD", "EUR/USD", "USD/JPY", "USD/CAD", "AUD/USD"]
+        },
+        "direction": {
+          "type": "string",
+          "enum": ["BUY", "SELL"]
+        },
+        "classification": {
+          "type": "string",
+          "enum": ["M15 CONFIRMED", "M5 CONFIRMED"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["PENDING", "ACTIVE", "TP1_BE", "TP2_HIT", "SL_HIT", "EXPIRED", "CANCELLED"]
+        },
+        "entryPrice": {
+          "type": "number"
+        },
+        "stopLoss": {
+          "type": "number"
+        },
+        "activeStopLoss": {
+          "type": "number"
+        },
+        "takeProfit1": {
+          "type": "number"
+        },
+        "takeProfit2": {
+          "type": "number"
+        },
+        "pnlPips": {
+          "type": "number"
+        },
+        "rMultiple": {
+          "type": "number"
+        },
+        "session": {
+          "type": "string",
+          "enum": ["LONDON", "NEW_YORK", "OFF_SESSION"]
+        },
+        "rationale": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "signalTimestamp": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "ownerId", "pair", "direction", "classification", "status", "entryPrice", "stopLoss", "activeStopLoss", "takeProfit1", "takeProfit2", "pnlPips", "rMultiple", "session", "rationale", "signalTimestamp", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/TraderProfile" },
+      "description": "Private trader profile and desk configuration owned strictly by userId."
+    },
+    "/users/{userId}/journal/{entryId}": {
+      "schema": { "$ref": "#/entities/TradeJournalEntry" },
+      "description": "Trader's private trade journal entries."
+    },
+    "/users/{userId}/signalSnapshots/{snapshotId}": {
+      "schema": { "$ref": "#/entities/SignalSnapshot" },
+      "description": "Cross-session mirrored strategy signal history for the authenticated trader."
+    }
+  }
+}

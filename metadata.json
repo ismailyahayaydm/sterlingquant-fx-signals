@@ -1,0 +1,6 @@
+{
+  "name": "SterlingQuant",
+  "description": "5-Pair Institutional Smart Money Concepts (SMC) FX Engine with Real-Time Interbank Quotes, Adaptive M5/M15 Execution & Walk-Forward Backtester",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

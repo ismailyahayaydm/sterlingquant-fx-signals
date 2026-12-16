@@ -1,0 +1,107 @@
+{
+  "dateUtc": "2026-12-16",
+  "signalsToday": 2,
+  "lossesToday": 0,
+  "signals": [
+    {
+      "id": "sig_EURUSD_1797435123693_M15_CONFIRMED",
+      "pair": "EUR/USD",
+      "direction": "SELL",
+      "classification": "M15 CONFIRMED",
+      "entryMode": "M15_CONFIRMED",
+      "status": "PENDING",
+      "entryPrice": 1.06992,
+      "stopLoss": 1.07592,
+      "activeStopLoss": 1.07592,
+      "takeProfit1": 1.06092,
+      "takeProfit2": 1.05192,
+      "riskPips": 60,
+      "slBufferPips": 10,
+      "spreadPips": 0.2,
+      "pnlPips": 0,
+      "rMultiple": 0,
+      "session": "NEW_YORK",
+      "createdAt": 1797435123693,
+      "expiresAt": 1797440523693,
+      "rationale": "H4 SELL trend · H1 OB (3.15x ATR) · METHOD_A_WICK · M15 CONFIRMED FVG (3.4p)",
+      "orderBlock": {
+        "id": "ob_EUR/USD_SELL_1797404400000",
+        "direction": "SELL",
+        "high": 1.07492,
+        "low": 1.07388,
+        "impulseAtrRatio": 3.15,
+        "formedAt": 1797404400000,
+        "touches": 0,
+        "mitigated": false
+      },
+      "fvg": {
+        "id": "fvg_EUR/USD_M15_SELL_1797434100000",
+        "timeframe": "M15",
+        "direction": "SELL",
+        "top": 1.07009,
+        "bottom": 1.06975,
+        "midpoint": 1.06992,
+        "formedAt": 1797434100000,
+        "sizePips": 3.4,
+        "filled": false
+      },
+      "sweep": {
+        "direction": "SELL",
+        "method": "METHOD_A_WICK",
+        "sweptLevel": 1.07446,
+        "wickExtreme": 1.07492,
+        "timestamp": 1797405300000
+      }
+    },
+    {
+      "id": "sig_GBPUSD_1797435123693_M5_CONFIRMED",
+      "pair": "GBP/USD",
+      "direction": "SELL",
+      "classification": "M5 CONFIRMED",
+      "entryMode": "M5_CONFIRMED",
+      "status": "PENDING",
+      "entryPrice": 1.27698,
+      "stopLoss": 1.27897,
+      "activeStopLoss": 1.27897,
+      "takeProfit1": 1.274,
+      "takeProfit2": 1.27101,
+      "riskPips": 19.9,
+      "slBufferPips": 15,
+      "spreadPips": 0.3,
+      "pnlPips": 0,
+      "rMultiple": 0,
+      "session": "NEW_YORK",
+      "createdAt": 1797435123693,
+      "expiresAt": 1797440523693,
+      "rationale": "H4 SELL trend · H1 OB (2x ATR) · METHOD_B_RECLAIM · M5 CONFIRMED FVG (3.9p)",
+      "orderBlock": {
+        "id": "ob_GBP/USD_SELL_1797411600000",
+        "direction": "SELL",
+        "high": 1.27831,
+        "low": 1.27665,
+        "impulseAtrRatio": 2,
+        "formedAt": 1797411600000,
+        "touches": 1,
+        "mitigated": false
+      },
+      "fvg": {
+        "id": "fvg_GBP/USD_M5_SELL_1797433500000",
+        "timeframe": "M5",
+        "direction": "SELL",
+        "top": 1.27717,
+        "bottom": 1.27678,
+        "midpoint": 1.27698,
+        "formedAt": 1797433500000,
+        "sizePips": 3.9,
+        "filled": false
+      },
+      "sweep": {
+        "direction": "SELL",
+        "method": "METHOD_B_RECLAIM",
+        "sweptLevel": 1.27658,
+        "wickExtreme": 1.27747,
+        "timestamp": 1797433200000
+      }
+    }
+  ]
+}
