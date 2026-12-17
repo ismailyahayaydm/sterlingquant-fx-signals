@@ -464,7 +464,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <div className="rounded-lg border border-slate-200 dark:border-slate-800 p-3">
                 <div className="text-slate-500 dark:text-slate-400">Daily Risk Limits</div>
                 <div className="mt-1 font-semibold text-slate-900 dark:text-white">
-                  {snapshot?.dailyStats.dailyCap ?? 4} Signals / {snapshot?.dailyStats.maxLosses ?? 2} SL Halt
+                  {snapshot?.dailyStats.dailyCap
+                    ? `${snapshot.dailyStats.dailyCap} Signals`
+                    : 'No Signal Cap'}{' '}
+                  / {snapshot?.dailyStats.maxLosses ?? 6} SL Guard
                 </div>
               </div>
               <div className="rounded-lg border border-slate-200 dark:border-slate-800 p-3">

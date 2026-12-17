@@ -57,6 +57,21 @@ function classificationTone(cls: EntryClassification): string {
   }
 }
 
+function statusTone(status: TradeSignal['status']): string {
+  switch (status) {
+    case 'ACTIVE':
+    case 'TP1_BE':
+    case 'TP2_HIT':
+      return 'border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400';
+    case 'PENDING':
+      return 'border-amber-500/30 bg-amber-500/10 text-amber-600 dark:text-amber-400';
+    case 'SL_HIT':
+      return 'border-red-500/30 bg-red-500/10 text-red-600 dark:text-red-400';
+    default:
+      return 'border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400';
+  }
+}
+
 export const DeskView: React.FC<DeskViewProps> = ({
   snapshot,
   selectedPair,
@@ -71,8 +86,9 @@ export const DeskView: React.FC<DeskViewProps> = ({
   onToggleAlerts,
   onSavedToJournal,
 }) => {
-  const { user, saveJournalEntry, signIn } = useFirebase();
+  const { user, mirroredSignals, saveJournalEntry, signIn } = useFirebase();
   const [savingSignalId, setSavingSignalId] = useState<string | null>(null);
+  const [historyScope, setHistoryScope] = useState<'ALL' | 'PAIR'>('ALL');
 
   const pairState = snapshot.pairs[selectedPair];
   const candles = pairState?.candles?.[timeframe] ?? [];
@@ -85,6 +101,23 @@ export const DeskView: React.FC<DeskViewProps> = ({
       .filter((n) => n.timestamp >= now - 60 * 60 * 1000)
       .slice(0, 6);
   }, [snapshot.newsCalendar, snapshot.serverTime]);
+
+  const combinedSignals = useMemo(() => {
+    const map = new Map<string, TradeSignal>();
+    for (const s of mirroredSignals) map.set(s.id, s);
+    for (const s of snapshot.signals) map.set(s.id, s);
+    const list = Array.from(map.values()).sort((a, b) => b.createdAt - a.createdAt);
+    return historyScope === 'PAIR' ? list.filter((s) => s.pair === selectedPair) : list;
+  }, [snapshot.signals, mirroredSignals, historyScope, selectedPair]);
+
+  const openSignalsForPair = useMemo(() => {
+    return snapshot.signals.filter(
+      (s) =>
+        s.pair === selectedPair &&
+        !s.closedAt &&
+        (s.status === 'PENDING' || s.status === 'ACTIVE' || s.status === 'TP1_BE')
+    );
+  }, [snapshot.signals, selectedPair]);
 
   const handleSaveSignal = async (sig: TradeSignal) => {
     if (!user) {
@@ -157,9 +190,9 @@ export const DeskView: React.FC<DeskViewProps> = ({
     },
     {
       num: '05',
-      name: 'Killzones, 6-Currency News Guard & Caps',
+      name: 'Killzones, 6-Currency News Guard & Limits',
       passed: filters.filter5.passed,
-      summary: `${filters.filter5.session.replace('_', ' ')} · ${filters.filter5.dailySignalsUsed}/${snapshot.dailyStats.dailyCap} signals`,
+      summary: `${filters.filter5.session.replace('_', ' ')} · ${filters.filter5.dailySignalsUsed} today (No Cap)`,
       detail: filters.filter5.detail,
     },
   ];
@@ -168,13 +201,12 @@ export const DeskView: React.FC<DeskViewProps> = ({
 
   return (
     <div className="space-y-6">
-      {/* Main Split: Left Vertical Desk Face + Vertical 2-Col Instruments | Right Chart & Diagnostics */}
+      {/* Main Split: Left (Desk Face -> Instruments -> 5-Filter Pipeline -> Signal History) | Right (Chart -> Active Execution -> Risk & News) */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
-        {/* Left 5 cols: Desk Face Card + Vertical 2-Column Instrument Cards */}
+        {/* Left 5 cols */}
         <div className="xl:col-span-5 space-y-5">
-          {/* Desk Face Panel (matched to screenshot design) */}
+          {/* Desk Face Panel */}
           <div className="relative overflow-hidden rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1320] p-5">
-            {/* Subtle Financial Skyline SVG Silhouette */}
             <svg
               viewBox="0 0 480 220"
               preserveAspectRatio="none"
@@ -201,7 +233,6 @@ export const DeskView: React.FC<DeskViewProps> = ({
             </svg>
 
             <div className="relative z-10 space-y-4">
-              {/* Top Engine Header */}
               <div className="space-y-2">
                 <div className="inline-flex items-center gap-2 rounded-full border border-emerald-500/40 bg-emerald-500/10 px-3 py-1 text-xs font-medium text-emerald-700 dark:text-emerald-300">
                   <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
@@ -212,7 +243,6 @@ export const DeskView: React.FC<DeskViewProps> = ({
                 </p>
               </div>
 
-              {/* 2x2 Status Grid */}
               <div className="grid grid-cols-2 gap-2.5">
                 <div className="rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50/90 dark:bg-white/[0.04] backdrop-blur-xs p-3">
                   <div className="text-[10px] font-mono tracking-wider text-slate-500 dark:text-slate-400">
@@ -241,10 +271,10 @@ export const DeskView: React.FC<DeskViewProps> = ({
 
                 <div className="rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50/90 dark:bg-white/[0.04] backdrop-blur-xs p-3">
                   <div className="text-[10px] font-mono tracking-wider text-slate-500 dark:text-slate-400">
-                    DAILY CAP
+                    SIGNALS TODAY
                   </div>
                   <div className="mt-1 text-sm font-mono font-semibold tabular-nums text-slate-900 dark:text-white">
-                    {snapshot.dailyStats.signalsToday}/{snapshot.dailyStats.dailyCap} Signals
+                    {snapshot.dailyStats.signalsToday} · {snapshot.dailyStats.dailyCap ? `/ ${snapshot.dailyStats.dailyCap}` : 'No Cap'}
                   </div>
                 </div>
 
@@ -258,7 +288,6 @@ export const DeskView: React.FC<DeskViewProps> = ({
                 </div>
               </div>
 
-              {/* Action Controls Row */}
               <div className="space-y-2 pt-1">
                 <button
                   type="button"
@@ -297,7 +326,7 @@ export const DeskView: React.FC<DeskViewProps> = ({
             </div>
           </div>
 
-          {/* Vertically Arranged 2-Column Instrument Cards (matched to screenshot 2) */}
+          {/* Vertically Arranged 2-Column Instrument Cards */}
           <div className="grid grid-cols-2 gap-2.5 sm:gap-3">
             {PAIRS_ORDER.map((p) => {
               const st = snapshot.pairs[p];
@@ -356,6 +385,308 @@ export const DeskView: React.FC<DeskViewProps> = ({
                 </button>
               );
             })}
+          </div>
+
+          {/* 5-Filter Strategy Pipeline Directly Below Instruments */}
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] overflow-hidden">
+            <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4">
+              <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                5-Filter Strategy Pipeline ({selectedPair})
+              </h3>
+              <span className={`text-xs font-semibold ${classificationTone(pairState.classification)}`}>
+                {pairState.classification}
+              </span>
+            </div>
+
+            <div className="divide-y divide-slate-200 dark:divide-slate-800">
+              {filterRows.map((row) => (
+                <div
+                  key={row.num}
+                  className="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                >
+                  <div className="flex items-start gap-3 min-w-0">
+                    <span className="font-mono text-xs text-slate-400 dark:text-slate-500 pt-0.5">
+                      {row.num}
+                    </span>
+                    <div className="min-w-0">
+                      <div className="text-sm font-medium text-slate-900 dark:text-slate-100">
+                        {row.name}
+                      </div>
+                      <div className="text-xs text-slate-500 dark:text-slate-400">
+                        {row.detail}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0 sm:text-right">
+                    <span className="text-xs font-mono tabular-nums text-slate-600 dark:text-slate-300 truncate max-w-[210px] sm:max-w-none">
+                      {row.summary}
+                    </span>
+                    <span
+                      className={`inline-flex items-center gap-1 text-xs font-semibold shrink-0 ${
+                        row.passed
+                          ? 'text-emerald-600 dark:text-emerald-400'
+                          : 'text-slate-500 dark:text-slate-400'
+                      }`}
+                    >
+                      {row.passed ? (
+                        <>
+                          <Check className="w-3.5 h-3.5" />
+                          PASS
+                        </>
+                      ) : (
+                        <>
+                          <X className="w-3.5 h-3.5" />
+                          HOLD
+                        </>
+                      )}
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Signal History (Buy/Sell, Entry, SL, TP1, TP2, PnL, Status) Directly Below 5-Filter Pipeline */}
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] overflow-hidden">
+            <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  Signal History ({combinedSignals.length})
+                </h3>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Live BUY/SELL signals with Entry, SL, TP1 (1.5R) & TP2 (3.0R)
+                </p>
+              </div>
+
+              <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 p-0.5 bg-slate-100 dark:bg-slate-800 text-[11px] font-medium">
+                <button
+                  type="button"
+                  onClick={() => setHistoryScope('ALL')}
+                  className={`px-2.5 py-1 rounded-md transition-colors ${
+                    historyScope === 'ALL'
+                      ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs'
+                      : 'text-slate-500 dark:text-slate-400'
+                  }`}
+                >
+                  All Pairs
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setHistoryScope('PAIR')}
+                  className={`px-2.5 py-1 rounded-md transition-colors ${
+                    historyScope === 'PAIR'
+                      ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs'
+                      : 'text-slate-500 dark:text-slate-400'
+                  }`}
+                >
+                  {selectedPair}
+                </button>
+              </div>
+            </div>
+
+            {combinedSignals.length === 0 ? (
+              <div className="p-6 text-center text-xs text-slate-500 dark:text-slate-400">
+                No signals logged yet. Confirmed intraday BUY/SELL setups activate automatically across all 5 pairs.
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-200 dark:divide-slate-800 max-h-[420px] overflow-y-auto">
+                {combinedSignals.slice(0, 20).map((sig) => (
+                  <div key={sig.id} className="p-3.5 space-y-2 hover:bg-slate-50/70 dark:hover:bg-slate-800/30 transition-colors">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="text-xs font-bold text-slate-900 dark:text-white">
+                          {sig.pair}
+                        </span>
+                        <span
+                          className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-bold border ${
+                            sig.direction === 'BUY'
+                              ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
+                              : 'border-red-500/30 bg-red-500/10 text-red-600 dark:text-red-400'
+                          }`}
+                        >
+                          {sig.direction}
+                        </span>
+                        <span className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold border ${statusTone(sig.status)}`}>
+                          {sig.status}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-2 text-[11px] font-mono tabular-nums">
+                        <span
+                          className={`font-semibold ${
+                            sig.pnlPips >= 0
+                              ? 'text-emerald-600 dark:text-emerald-400'
+                              : 'text-red-600 dark:text-red-400'
+                          }`}
+                        >
+                          {sig.pnlPips >= 0 ? '+' : ''}
+                          {sig.pnlPips}p ({sig.rMultiple}R)
+                        </span>
+                        <span className="text-slate-400 dark:text-slate-500">
+                          {new Date(sig.createdAt).toISOString().slice(11, 16)} UTC
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-4 gap-2 text-[11px] font-mono tabular-nums">
+                      <div>
+                        <div className="text-slate-500 dark:text-slate-400">Entry</div>
+                        <div className="font-semibold text-slate-900 dark:text-slate-100">
+                          {formatPrice(sig.pair, sig.entryPrice)}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-slate-500 dark:text-slate-400">SL</div>
+                        <div className="font-semibold text-red-600 dark:text-red-400">
+                          {formatPrice(sig.pair, sig.activeStopLoss)}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-slate-500 dark:text-slate-400">TP1</div>
+                        <div className="font-semibold text-emerald-600 dark:text-emerald-400">
+                          {formatPrice(sig.pair, sig.takeProfit1)}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-slate-500 dark:text-slate-400">TP2</div>
+                        <div className="font-semibold text-emerald-600 dark:text-emerald-400">
+                          {formatPrice(sig.pair, sig.takeProfit2)}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 text-[11px]">
+                      <span className="text-slate-500 dark:text-slate-400 truncate">
+                        {sig.classification} · {sig.session.replace('_', ' ')}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleSaveSignal(sig)}
+                        disabled={savingSignalId === sig.id}
+                        className="inline-flex items-center gap-1 text-blue-600 dark:text-blue-400 hover:underline font-medium shrink-0 disabled:opacity-50"
+                      >
+                        <BookmarkPlus className="w-3 h-3" />
+                        Journal
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Right 7 cols: Followed by Chart, Active Execution Setup & Risk/News Features */}
+        <div className="xl:col-span-7 space-y-5">
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">
+                {selectedPair} Institutional Price & SMC Structure
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+                Bid {formatPrice(selectedPair, pairState.quote.bid)} · Ask {formatPrice(selectedPair, pairState.quote.ask)} · Spread {pairState.quote.spreadPips.toFixed(1)} pips · Feed {pairState.quote.source}
+              </p>
+            </div>
+            <span className={`text-xs font-mono font-semibold ${classificationTone(pairState.classification)}`}>
+              {pairState.classification}
+            </span>
+          </div>
+
+          <CandlestickChart
+            pair={selectedPair}
+            timeframe={timeframe}
+            onTimeframeChange={onTimeframeChange}
+            candles={candles}
+            quote={pairState.quote}
+            ema50H4={pairState.ema50H4}
+            ema200H4={pairState.ema200H4}
+            activeZone={filters.filter2.activeZone}
+            activeFvg={filters.filter4.activeFvg}
+            sweep={filters.filter3.sweep}
+            activeSignal={activeSignal}
+            isDark={isDark}
+          />
+
+          {/* Active Execution Setup (supports multiple concurrent positions on the same pair) */}
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] p-4 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                Active Execution Setup ({selectedPair})
+              </h3>
+              {openSignalsForPair.length > 0 && (
+                <span className="text-xs font-mono font-semibold text-blue-600 dark:text-blue-400">
+                  {openSignalsForPair.length} Open {openSignalsForPair.length === 1 ? 'Position' : 'Positions'}
+                </span>
+              )}
+            </div>
+
+            {openSignalsForPair.length > 0 ? (
+              <div className="divide-y divide-slate-200 dark:divide-slate-800">
+                {openSignalsForPair.map((sig) => (
+                  <div key={sig.id} className="py-3 first:pt-0 last:pb-0 space-y-3">
+                    <div className="flex items-center justify-between gap-2 text-xs font-mono">
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={`font-bold ${
+                            sig.direction === 'BUY'
+                              ? 'text-emerald-600 dark:text-emerald-400'
+                              : 'text-red-600 dark:text-red-400'
+                          }`}
+                        >
+                          {sig.direction}
+                        </span>
+                        <span className="text-slate-500 dark:text-slate-400">{sig.classification}</span>
+                      </div>
+                      <span className={`px-2 py-0.5 rounded border text-[11px] font-semibold ${statusTone(sig.status)}`}>
+                        {sig.status}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs font-mono tabular-nums border-y border-slate-200 dark:border-slate-800 py-3">
+                      <div>
+                        <div className="text-slate-500 dark:text-slate-400">Entry</div>
+                        <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                          {formatPrice(sig.pair, sig.entryPrice)}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-slate-500 dark:text-slate-400">
+                          {sig.status === 'TP1_BE' ? 'Active SL (BE)' : 'Stop Loss'}
+                        </div>
+                        <div className="text-sm font-semibold text-red-600 dark:text-red-400">
+                          {formatPrice(sig.pair, sig.activeStopLoss)}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-slate-500 dark:text-slate-400">TP1 / TP2</div>
+                        <div className="text-sm font-semibold text-emerald-600 dark:text-emerald-400">
+                          {formatPrice(sig.pair, sig.takeProfit1)} / {formatPrice(sig.pair, sig.takeProfit2)}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <p className="text-xs text-slate-600 dark:text-slate-400">
+                        {sig.rationale}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => handleSaveSignal(sig)}
+                        disabled={savingSignalId === sig.id}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-blue-700 transition-colors disabled:opacity-50 whitespace-nowrap shrink-0"
+                      >
+                        <BookmarkPlus className="w-3.5 h-3.5" />
+                        {user ? 'Log to Journal' : 'Sign In to Log'}
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                No open position on {selectedPair}. Setups activate automatically when all 5 filters confirm on closed candles, with unlimited same-direction re-entries as new structures form.
+              </p>
+            )}
           </div>
 
           {/* Desk Risk Governance & 6-Currency News Guard */}
@@ -426,157 +757,6 @@ export const DeskView: React.FC<DeskViewProps> = ({
                   );
                 })
               )}
-            </div>
-          </div>
-        </div>
-
-        {/* Right 7 cols: Chart, Active Execution Setup & 5-Filter Diagnostic Matrix */}
-        <div className="xl:col-span-7 space-y-5">
-          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">
-                {selectedPair} Institutional Price & SMC Structure
-              </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
-                Bid {formatPrice(selectedPair, pairState.quote.bid)} · Ask {formatPrice(selectedPair, pairState.quote.ask)} · Spread {pairState.quote.spreadPips.toFixed(1)} pips · Feed {pairState.quote.source}
-              </p>
-            </div>
-            <span className={`text-xs font-mono font-semibold ${classificationTone(pairState.classification)}`}>
-              {pairState.classification}
-            </span>
-          </div>
-
-          <CandlestickChart
-            pair={selectedPair}
-            timeframe={timeframe}
-            onTimeframeChange={onTimeframeChange}
-            candles={candles}
-            quote={pairState.quote}
-            ema50H4={pairState.ema50H4}
-            ema200H4={pairState.ema200H4}
-            activeZone={filters.filter2.activeZone}
-            activeFvg={filters.filter4.activeFvg}
-            sweep={filters.filter3.sweep}
-            activeSignal={activeSignal}
-            isDark={isDark}
-          />
-
-          {/* Active Execution Setup */}
-          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] p-4 space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                Active Execution Setup ({selectedPair})
-              </h3>
-              {activeSignal && (
-                <span className="text-xs font-mono font-semibold text-blue-600 dark:text-blue-400">
-                  {activeSignal.status}
-                </span>
-              )}
-            </div>
-
-            {activeSignal ? (
-              <div className="space-y-3">
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs font-mono tabular-nums border-y border-slate-200 dark:border-slate-800 py-3">
-                  <div>
-                    <div className="text-slate-500 dark:text-slate-400">Entry (FVG 50%)</div>
-                    <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                      {formatPrice(activeSignal.pair, activeSignal.entryPrice)}
-                    </div>
-                  </div>
-                  <div>
-                    <div className="text-slate-500 dark:text-slate-400">
-                      {activeSignal.status === 'TP1_BE' ? 'Active SL (BE)' : 'Stop Loss'}
-                    </div>
-                    <div className="text-sm font-semibold text-red-600 dark:text-red-400">
-                      {formatPrice(activeSignal.pair, activeSignal.activeStopLoss)}
-                    </div>
-                  </div>
-                  <div>
-                    <div className="text-slate-500 dark:text-slate-400">TP1 / TP2</div>
-                    <div className="text-sm font-semibold text-emerald-600 dark:text-emerald-400">
-                      {formatPrice(activeSignal.pair, activeSignal.takeProfit1)} / {formatPrice(activeSignal.pair, activeSignal.takeProfit2)}
-                    </div>
-                  </div>
-                </div>
-
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <p className="text-xs text-slate-600 dark:text-slate-400">
-                    {activeSignal.rationale}
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => handleSaveSignal(activeSignal)}
-                    disabled={savingSignalId === activeSignal.id}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-blue-700 transition-colors disabled:opacity-50 whitespace-nowrap shrink-0"
-                  >
-                    <BookmarkPlus className="w-3.5 h-3.5" />
-                    {user ? 'Log to Journal' : 'Sign In to Log'}
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                No active limit or open position on {selectedPair}. Limit orders arm automatically when all 5 filters confirm on closed candles.
-              </p>
-            )}
-          </div>
-
-          {/* 5-Filter Institutional Diagnostic Matrix */}
-          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] overflow-hidden">
-            <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4">
-              <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                5-Filter Strategy Pipeline ({selectedPair})
-              </h3>
-              <span className={`text-xs font-semibold ${classificationTone(pairState.classification)}`}>
-                {pairState.classification}
-              </span>
-            </div>
-
-            <div className="divide-y divide-slate-200 dark:divide-slate-800">
-              {filterRows.map((row) => (
-                <div
-                  key={row.num}
-                  className="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
-                >
-                  <div className="flex items-start gap-3 min-w-0">
-                    <span className="font-mono text-xs text-slate-400 dark:text-slate-500 pt-0.5">
-                      {row.num}
-                    </span>
-                    <div className="min-w-0">
-                      <div className="text-sm font-medium text-slate-900 dark:text-slate-100">
-                        {row.name}
-                      </div>
-                      <div className="text-xs text-slate-500 dark:text-slate-400">
-                        {row.detail}
-                      </div>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-3 shrink-0 sm:text-right">
-                    <span className="text-xs font-mono tabular-nums text-slate-600 dark:text-slate-300">
-                      {row.summary}
-                    </span>
-                    <span
-                      className={`inline-flex items-center gap-1 text-xs font-semibold ${
-                        row.passed
-                          ? 'text-emerald-600 dark:text-emerald-400'
-                          : 'text-slate-500 dark:text-slate-400'
-                      }`}
-                    >
-                      {row.passed ? (
-                        <>
-                          <Check className="w-3.5 h-3.5" />
-                          PASS
-                        </>
-                      ) : (
-                        <>
-                          <X className="w-3.5 h-3.5" />
-                          HOLD
-                        </>
-                      )}
-                    </span>
-                  </div>
-                </div>
-              ))}
             </div>
           </div>
         </div>

@@ -13,7 +13,7 @@ import {
   hydrateCacheFromDisk,
   triggerTwelveDataEnrichment,
 } from './marketData.js';
-import { checkNewsGuard, getCachedNewsCalendar, getNewsCalendar, getTradingSession } from './newsCalendar.js';
+import { checkNewsGuard, getCachedNewsCalendar, getNewsCalendar } from './newsCalendar.js';
 import { readJsonFile, writeJsonFile } from './storage.js';
 import { evaluatePairStrategy } from './strategyEngine.js';
 import type {
@@ -128,9 +128,8 @@ function updateSignalLifecycle(
       return true;
     }
 
-    // 2. Check 90m expiry or off-session/weekend rollover
-    const { inKillzone } = getTradingSession(nowMs);
-    if (nowMs >= signal.expiresAt || !inKillzone) {
+    // 2. Check intraday expiry window (4 hours)
+    if (nowMs >= signal.expiresAt) {
       signal.status = 'EXPIRED';
       signal.closedAt = nowMs;
       return true;
@@ -276,49 +275,55 @@ export async function runEngineTick(): Promise<DashboardSnapshot> {
     }
   }
 
-  // Evaluate each of the 5 pairs independently (no global USD correlation lock)
+  // Evaluate each of the 5 pairs independently (no global USD correlation lock, no daily cap, same-direction re-entries allowed)
   for (const pair of PAIRS) {
     const quote = quotes[pair];
     const candles = getAllCandlesForPair(pair);
+    const openSignalsForPair = engineState.signals.filter(
+      (s) =>
+        s.pair === pair &&
+        !s.closedAt &&
+        (s.status === 'PENDING' || s.status === 'ACTIVE' || s.status === 'TP1_BE')
+    );
     const existingOpen =
-      engineState.signals.find(
-        (s) =>
-          s.pair === pair &&
-          !s.closedAt &&
-          (s.status === 'PENDING' || s.status === 'ACTIVE' || s.status === 'TP1_BE')
-      ) ?? null;
+      openSignalsForPair.find((s) => s.status === 'ACTIVE' || s.status === 'TP1_BE') ??
+      openSignalsForPair[0] ??
+      null;
 
     const evaluation = evaluatePairStrategy({
       pair,
       currentPrice: quote.mid,
+      bidPrice: quote.bid,
+      askPrice: quote.ask,
       spreadPips: quote.spreadPips,
       nowMs,
       candles,
       newsEvents,
       dailySignalsUsed: engineState.signalsToday,
       dailyLosses: engineState.lossesToday,
-      existingActiveSignal: existingOpen,
+      existingActiveSignal: null,
       entryPolicy: 'LIVE_ADAPTIVE',
     });
 
     let activeSignal = existingOpen;
+    const capAllowed = DAILY_SIGNAL_CAP <= 0 || engineState.signalsToday < DAILY_SIGNAL_CAP;
     if (
       evaluation.newSignal &&
-      !existingOpen &&
-      engineState.signalsToday < DAILY_SIGNAL_CAP &&
+      capAllowed &&
       engineState.lossesToday < DAILY_LOSS_LIMIT
     ) {
-      // Duplicate prevention within 90m window for same pair+direction
-      const recentDuplicate = engineState.signals.find(
-        (s) =>
-          s.pair === pair &&
-          s.direction === evaluation.newSignal!.direction &&
-          nowMs - s.createdAt < 90 * 60 * 1000
-      );
-      if (!recentDuplicate) {
-        engineState.signals.unshift(evaluation.newSignal);
+      const candidate = evaluation.newSignal;
+      // Only deduplicate the exact same FVG setup or identical price within 10 minutes — never block subsequent same-direction signals
+      const exactSameSetup = engineState.signals.some((s) => {
+        if (s.pair !== pair || s.direction !== candidate.direction) return false;
+        if (candidate.fvg?.id && s.fvg?.id === candidate.fvg.id) return true;
+        const entryDiffPips = Math.abs(priceToPips(pair, s.entryPrice - candidate.entryPrice));
+        return nowMs - s.createdAt < 10 * 60 * 1000 && entryDiffPips < 3;
+      });
+      if (!exactSameSetup) {
+        engineState.signals.unshift(candidate);
         engineState.signalsToday += 1;
-        activeSignal = evaluation.newSignal;
+        activeSignal = candidate;
         signalsDirty = true;
       }
     }
@@ -416,7 +421,7 @@ export function getDashboardSnapshot(): DashboardSnapshot {
     dailyStats: {
       dateUtc: engineState.dateUtc,
       signalsToday: engineState.signalsToday,
-      dailyCap: DAILY_SIGNAL_CAP,
+      dailyCap: DAILY_SIGNAL_CAP > 0 ? DAILY_SIGNAL_CAP : null,
       lossesToday: engineState.lossesToday,
       maxLosses: DAILY_LOSS_LIMIT,
       halted: engineState.lossesToday >= DAILY_LOSS_LIMIT,

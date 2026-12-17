@@ -90,9 +90,9 @@ export const PAIR_SPECS: Record<PairSymbol, PairSpec> = {
   },
 };
 
-export const DAILY_SIGNAL_CAP = 4;
-export const DAILY_LOSS_LIMIT = 2;
-export const PENDING_EXPIRATION_MS = 90 * 60 * 1000; // 90 minutes (6 M15 bars / 18 M5 bars)
+export const DAILY_SIGNAL_CAP = 0; // 0 = No daily signal cap (uncapped quality setups)
+export const DAILY_LOSS_LIMIT = 6;
+export const PENDING_EXPIRATION_MS = 4 * 60 * 60 * 1000; // 4 hours intraday limit window
 export const NEWS_BLACKOUT_MS = 30 * 60 * 1000; // +- 30 minutes
 export const PRE_NEWS_CANCEL_MS = 15 * 60 * 1000; // 15 minutes before high-impact news
 export const SLIPPAGE_PIPS = 0.5;

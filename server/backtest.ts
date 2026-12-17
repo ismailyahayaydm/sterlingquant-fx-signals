@@ -3,14 +3,13 @@ import {
   DAILY_SIGNAL_CAP,
   PAIRS,
   PAIR_SPECS,
-  PENDING_EXPIRATION_MS,
   SLIPPAGE_PIPS,
   pipsToPrice,
   priceToPips,
   roundPrice,
 } from './constants.js';
 import { ensureAlternativeOhlcFallback, getAllCandlesForPair, hydrateCacheFromDisk } from './marketData.js';
-import { getCachedNewsCalendar, getTradingSession } from './newsCalendar.js';
+import { getCachedNewsCalendar } from './newsCalendar.js';
 import { evaluatePairStrategy } from './strategyEngine.js';
 import type {
   BacktestComparisonResult,
@@ -114,8 +113,8 @@ function simulateMode(
   }
   const timeline = Array.from(timelineSet).sort((a, b) => a - b);
 
-  // Sample timeline cleanly so full 60d runs complete well inside serverless timeout
-  const maxSteps = 2200;
+  // Sample timeline cleanly so full 60d runs complete well inside serverless timeout without skipping M5 bars
+  const maxSteps = 5000;
   const stride = Math.max(1, Math.floor(timeline.length / maxSteps));
 
   let balance = initialBalance;
@@ -166,8 +165,7 @@ function simulateMode(
       if (pos) {
         const sig = pos.signal;
         if (!pos.activated) {
-          const { inKillzone } = getTradingSession(barTime);
-          if (barTime >= sig.expiresAt || !inKillzone) {
+          if (barTime >= sig.expiresAt) {
             delete openPositions[pair];
             continue;
           }
@@ -273,7 +271,7 @@ function simulateMode(
       }
 
       // 2. Evaluate new setup strictly using closed candles up to barTime
-      if (dailySignals >= DAILY_SIGNAL_CAP || dailyLosses >= DAILY_LOSS_LIMIT) {
+      if ((DAILY_SIGNAL_CAP > 0 && dailySignals >= DAILY_SIGNAL_CAP) || dailyLosses >= DAILY_LOSS_LIMIT) {
         continue;
       }
 
@@ -302,17 +300,25 @@ function simulateMode(
       if (evaluation.filters.filter4.m15Bos || evaluation.filters.filter4.m5Bos) funnel.bosConfirmedCount += 1;
 
       if (evaluation.newSignal) {
-        // Dedup recent signals within 90m
+        // Deduplicate by exact FVG setup or identical entry within 15m
         const recent = completedTrades.some(
-          (t) => t.pair === pair && barTime - t.exitTime < PENDING_EXPIRATION_MS
+          (t) =>
+            t.pair === pair &&
+            t.direction === evaluation.newSignal!.direction &&
+            barTime - t.exitTime < 15 * 60 * 1000 &&
+            Math.abs(priceToPips(pair, t.entryPrice - evaluation.newSignal!.entryPrice)) < 3
         );
         if (!recent) {
+          const isImmediatelyActive = evaluation.newSignal.status === 'ACTIVE';
           funnel.fvgTriggeredOrders += 1;
+          if (isImmediatelyActive) {
+            funnel.filledTrades += 1;
+          }
           dailySignals += 1;
           openPositions[pair] = {
             signal: evaluation.newSignal,
             costPips: Number((spreadPips + SLIPPAGE_PIPS).toFixed(2)),
-            activated: false,
+            activated: isImmediatelyActive,
             tp1Reached: false,
           };
         }

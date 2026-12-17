@@ -172,7 +172,7 @@ export interface DashboardSnapshot {
   dailyStats: {
     dateUtc: string;
     signalsToday: number;
-    dailyCap: number;
+    dailyCap: number | null;
     lossesToday: number;
     maxLosses: number;
     halted: boolean;

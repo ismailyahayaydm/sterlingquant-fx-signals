@@ -225,27 +225,35 @@ export function findH1FreshZones(
   return { zones, activeZone };
 }
 
-function findFractalSwings(candles: Candle[], direction: Direction): Array<{ idx: number; price: number; time: number }> {
+function findFractalSwings(
+  candles: Candle[],
+  direction: Direction,
+  wing = 2
+): Array<{ idx: number; price: number; time: number }> {
   const swings: Array<{ idx: number; price: number; time: number }> = [];
-  for (let i = 2; i < candles.length - 2; i++) {
+  for (let i = wing; i < candles.length - wing; i++) {
     if (direction === 'BUY') {
       const l = candles[i].low;
-      if (
-        l < candles[i - 1].low &&
-        l <= candles[i - 2].low &&
-        l < candles[i + 1].low &&
-        l <= candles[i + 2].low
-      ) {
+      let isPivot = true;
+      for (let w = 1; w <= wing; w++) {
+        if (!(l < candles[i - w].low && l <= candles[i + w].low)) {
+          isPivot = false;
+          break;
+        }
+      }
+      if (isPivot) {
         swings.push({ idx: i, price: l, time: candles[i].time });
       }
     } else {
       const h = candles[i].high;
-      if (
-        h > candles[i - 1].high &&
-        h >= candles[i - 2].high &&
-        h > candles[i + 1].high &&
-        h >= candles[i + 2].high
-      ) {
+      let isPivot = true;
+      for (let w = 1; w <= wing; w++) {
+        if (!(h > candles[i - w].high && h >= candles[i + w].high)) {
+          isPivot = false;
+          break;
+        }
+      }
+      if (isPivot) {
         swings.push({ idx: i, price: h, time: candles[i].time });
       }
     }
@@ -253,44 +261,50 @@ function findFractalSwings(candles: Candle[], direction: Direction): Array<{ idx
   return swings;
 }
 
-// Filter 3: Liquidity Sweep & Wick (Newest-First + M5 Fractal Fallback)
+// Filter 3: Liquidity Sweep & Wick (Newest-First across fresh H1 zones + intraday continuation sweeps)
 export function detectLiquiditySweep(
   pair: PairSymbol,
   bias: BiasDirection,
-  zone: OrderBlockZone | null,
+  zones: OrderBlockZone[],
   m15Closed: Candle[],
   m5Closed: Candle[]
 ): LiquiditySweep | null {
-  if (bias === 'NEUTRAL' || !zone) return null;
+  if (bias === 'NEUTRAL' || zones.length === 0) return null;
   const dir: Direction = bias;
-  const h1Span = Math.max(zone.high - zone.low, pipsToPrice(pair, 8));
-  const zoneLowBound = zone.low - h1Span * 0.5;
-  const zoneHighBound = zone.high + h1Span * 0.5;
+
+  const isNearAnyOb = (priceLow: number, priceHigh: number): boolean => {
+    for (const z of zones) {
+      const span = Math.max(z.high - z.low, pipsToPrice(pair, 10));
+      const lo = z.low - span * 0.75;
+      const hi = z.high + span * 0.75;
+      if (dir === 'BUY' && priceLow <= hi && priceLow >= lo - span) return true;
+      if (dir === 'SELL' && priceHigh >= lo && priceHigh <= hi + span) return true;
+    }
+    return false;
+  };
 
   const scanBarsForSweep = (
     bars: Candle[],
-    isM5Fallback: boolean
+    isM5Fallback: boolean,
+    requireObProximity: boolean
   ): LiquiditySweep | null => {
-    const windowBars = bars.slice(-80);
+    const windowBars = bars.slice(-96);
     if (windowBars.length < 10) return null;
-    const swings = findFractalSwings(windowBars, dir);
+    const swings = findFractalSwings(windowBars, dir, isM5Fallback ? 1 : 2);
     if (swings.length === 0) return null;
 
+    const minZoneTime = Math.min(...zones.map((z) => z.formedAt));
+
     // Scan newest-first
-    for (let i = windowBars.length - 1; i >= 5; i--) {
+    for (let i = windowBars.length - 1; i >= 4; i--) {
       const bar = windowBars[i];
-      if (bar.time < zone.formedAt) break;
+      if (requireObProximity && bar.time < minZoneTime) break;
+      if (requireObProximity && !isNearAnyOb(bar.low, bar.high)) continue;
 
-      const inZone =
-        dir === 'BUY'
-          ? bar.low <= zoneHighBound && bar.low >= zoneLowBound - h1Span
-          : bar.high >= zoneLowBound && bar.high <= zoneHighBound + h1Span;
-      if (!inZone) continue;
-
-      // Find most recent prior swing strictly before bar i
+      // Check ALL prior swings (never break after checking only the first!)
       for (let s = swings.length - 1; s >= 0; s--) {
         const sw = swings[s];
-        if (sw.idx >= i - 2) continue;
+        if (sw.idx >= i - 1) continue;
         if (dir === 'BUY') {
           if (bar.low < sw.price && bar.close > sw.price) {
             return {
@@ -336,13 +350,17 @@ export function detectLiquiditySweep(
             }
           }
         }
-        break;
       }
     }
     return null;
   };
 
-  return scanBarsForSweep(m15Closed, false) ?? scanBarsForSweep(m5Closed, true);
+  return (
+    scanBarsForSweep(m15Closed, false, true) ??
+    scanBarsForSweep(m5Closed, true, true) ??
+    scanBarsForSweep(m15Closed, false, false) ??
+    scanBarsForSweep(m5Closed, true, false)
+  );
 }
 
 function detectBosAndFvg(
@@ -369,12 +387,12 @@ function detectBosAndFvg(
   const atr = computeATR(recent, 14);
   const spreadPrice = pipsToPrice(pair, spreadPips);
 
-  // Opposite-side swings define the structural high/low to break
-  const oppSwings = findFractalSwings(recent, direction === 'BUY' ? 'SELL' : 'BUY');
+  // Opposite-side pivots define the structural high/low to break (1-bar pivot catches intraday M5/M15 structure cleanly)
+  const oppSwings = findFractalSwings(recent, direction === 'BUY' ? 'SELL' : 'BUY', 1);
   let bosIdx = -1;
   let bosTime = 0;
 
-  for (let i = recent.length - 1; i >= 5; i--) {
+  for (let i = recent.length - 1; i >= 3; i--) {
     const bar = recent[i];
     if (bar.time < sinceTimestamp) break;
     const priorSwing = [...oppSwings].reverse().find((sw) => sw.idx < i);
@@ -407,14 +425,17 @@ function detectBosAndFvg(
       ? Math.min(...legBars.map((b) => b.low))
       : Math.max(...legBars.map((b) => b.high));
 
-  // Scan newest-first for clean unfilled FVG formed around/after the BOS leg
-  const minFvgSize = Math.max(spreadPrice * 1.5, atr * atrMultiplierMinFvg);
-  for (let i = recent.length - 1; i >= Math.max(2, bosIdx - 2); i--) {
+  // Scan newest-first for clean unfilled FVG formed on the BOS displacement leg within intraday reach
+  const minFvgSize = Math.max(spreadPrice * 1.1, atr * atrMultiplierMinFvg);
+  const currentClose = recent[recent.length - 1].close;
+  const maxReachDist = Math.max(atr * 4.0, pipsToPrice(pair, 40));
+  for (let i = recent.length - 1; i >= Math.max(2, bosIdx - 3); i--) {
     const c1 = recent[i - 2];
     const c3 = recent[i];
     if (direction === 'BUY' && c3.low > c1.high) {
       const gapSize = c3.low - c1.high;
       if (gapSize < minFvgSize) continue;
+      if (currentClose - c3.low > maxReachDist) continue;
       // Check if completely filled by subsequent closed bars
       let filled = false;
       for (let k = i + 1; k < recent.length; k++) {
@@ -446,6 +467,7 @@ function detectBosAndFvg(
     if (direction === 'SELL' && c1.low > c3.high) {
       const gapSize = c1.low - c3.high;
       if (gapSize < minFvgSize) continue;
+      if (c3.high - currentClose > maxReachDist) continue;
       let filled = false;
       for (let k = i + 1; k < recent.length; k++) {
         if (recent[k].close > c1.low) {
@@ -486,6 +508,8 @@ function detectBosAndFvg(
 export interface EvaluatePairInput {
   pair: PairSymbol;
   currentPrice: number;
+  bidPrice?: number;
+  askPrice?: number;
   spreadPips: number;
   nowMs: number;
   candles: {
@@ -514,15 +538,19 @@ export function evaluatePairStrategy(input: EvaluatePairInput): EvaluatePairOutp
   const {
     pair,
     currentPrice,
+    bidPrice,
+    askPrice,
     spreadPips,
     nowMs,
     candles,
     newsEvents,
     dailySignalsUsed,
     dailyLosses,
-    existingActiveSignal,
     entryPolicy = 'LIVE_ADAPTIVE',
   } = input;
+  const halfSpread = pipsToPrice(pair, spreadPips / 2);
+  const liveAsk = askPrice ?? currentPrice + halfSpread;
+  const liveBid = bidPrice ?? currentPrice - halfSpread;
 
   // Closed-candle slicing (exclude live forming bar at index -1)
   const h4Closed = candles.H4.length > 1 ? candles.H4.slice(0, -1) : candles.H4;
@@ -537,19 +565,19 @@ export function evaluatePairStrategy(input: EvaluatePairInput): EvaluatePairOutp
   const f2 = findH1FreshZones(pair, h1Closed, f1.bias);
 
   // Filter 3
-  const sweep = f1.passed && f2.activeZone ? detectLiquiditySweep(pair, f1.bias, f2.activeZone, m15Closed, m5Closed) : null;
+  const sweep = f1.passed && f2.zones.length > 0 ? detectLiquiditySweep(pair, f1.bias, f2.zones, m15Closed, m5Closed) : null;
 
   // Filter 5 (evaluate timing, news, daily limits)
   const { session, inKillzone } = getTradingSession(nowMs);
   const news = checkNewsGuard(pair, nowMs, newsEvents);
   const halted = dailyLosses >= DAILY_LOSS_LIMIT;
-  const capReached = dailySignalsUsed >= DAILY_SIGNAL_CAP;
+  const capReached = DAILY_SIGNAL_CAP > 0 && dailySignalsUsed >= DAILY_SIGNAL_CAP;
   const f5Passed = inKillzone && !news.blocked && !halted && !capReached;
 
-  let f5Detail = `${session.replace('_', ' ')} Killzone active`;
+  let f5Detail = `${session.replace('_', ' ')} Killzone active · ${dailySignalsUsed} signals today (No Cap)`;
   if (!inKillzone) f5Detail = 'Outside London (06–12 GMT) / NY (12–22 GMT) Killzones';
   else if (news.blocked) f5Detail = `News Blackout: ${news.detail}`;
-  else if (halted) f5Detail = `Daily Risk Halt (${dailyLosses}/${DAILY_LOSS_LIMIT} SL hits)`;
+  else if (halted) f5Detail = `Daily Risk Guard (${dailyLosses}/${DAILY_LOSS_LIMIT} SL hits)`;
   else if (capReached) f5Detail = `Daily Signal Cap reached (${dailySignalsUsed}/${DAILY_SIGNAL_CAP})`;
 
   // Filter 4: Dual-Timeframe Confirmation
@@ -562,8 +590,8 @@ export function evaluatePairStrategy(input: EvaluatePairInput): EvaluatePairOutp
 
   if (f1.passed && f2.activeZone && sweep) {
     const dir = f1.bias as Direction;
-    const m15Res = detectBosAndFvg(pair, m15Closed, 'M15', dir, sweep.timestamp, spreadPips, 0.25, 0.2);
-    const m5Res = detectBosAndFvg(pair, m5Closed, 'M5', dir, sweep.timestamp, spreadPips, 0.35, 0.25);
+    const m15Res = detectBosAndFvg(pair, m15Closed, 'M15', dir, sweep.timestamp, spreadPips, 0.15, 0.12);
+    const m5Res = detectBosAndFvg(pair, m5Closed, 'M5', dir, sweep.timestamp, spreadPips, 0.18, 0.12);
 
     m15Bos = m15Res.bosConfirmed;
     m5Bos = m5Res.bosConfirmed;
@@ -605,15 +633,40 @@ export function evaluatePairStrategy(input: EvaluatePairInput): EvaluatePairOutp
         );
       }
     } else {
-      // LIVE_ADAPTIVE
-      if (m15Res.bosConfirmed && m15Res.fvg) {
+      // LIVE_ADAPTIVE: prefer the fresher / closer intraday FVG so M5 active setups aren't delayed by distant older M15 gaps
+      const m15Valid = Boolean(m15Res.bosConfirmed && m15Res.fvg);
+      const m5Valid = Boolean(m5Res.bosConfirmed && m5Res.fvg && m15ContextAligned);
+
+      if (m15Valid && m5Valid) {
+        const m15Fvg = m15Res.fvg!;
+        const m5Fvg = m5Res.fvg!;
+        const m15Dist = Math.abs(currentPrice - (dir === 'BUY' ? m15Fvg.top : m15Fvg.bottom));
+        const m5Dist = Math.abs(currentPrice - (dir === 'BUY' ? m5Fvg.top : m5Fvg.bottom));
+        const useM5 = m5Fvg.formedAt > m15Fvg.formedAt || m5Dist < m15Dist;
+
+        if (useM5) {
+          selectedMode = 'M5_CONFIRMED';
+          activeFvg = m5Fvg;
+          selectedStructureExtreme = Math[dir === 'BUY' ? 'min' : 'max'](
+            sweep.wickExtreme,
+            m5Res.structureExtreme || sweep.wickExtreme
+          );
+        } else {
+          selectedMode = 'M15_CONFIRMED';
+          activeFvg = m15Fvg;
+          selectedStructureExtreme = Math[dir === 'BUY' ? 'min' : 'max'](
+            sweep.wickExtreme,
+            m15Res.structureExtreme || sweep.wickExtreme
+          );
+        }
+      } else if (m15Valid) {
         selectedMode = 'M15_CONFIRMED';
         activeFvg = m15Res.fvg;
         selectedStructureExtreme = Math[dir === 'BUY' ? 'min' : 'max'](
           sweep.wickExtreme,
           m15Res.structureExtreme || sweep.wickExtreme
         );
-      } else if (m5Res.bosConfirmed && m5Res.fvg && m15ContextAligned) {
+      } else if (m5Valid) {
         selectedMode = 'M5_CONFIRMED';
         activeFvg = m5Res.fvg;
         selectedStructureExtreme = Math[dir === 'BUY' ? 'min' : 'max'](
@@ -632,12 +685,21 @@ export function evaluatePairStrategy(input: EvaluatePairInput): EvaluatePairOutp
       );
       const bufferPrice = pipsToPrice(pair, slBufferPips);
 
-      const entryPrice = activeFvg.midpoint;
       const stopLoss =
         dir === 'BUY'
           ? roundPrice(pair, Math.min(selectedStructureExtreme, activeFvg.bottom) - bufferPrice)
           : roundPrice(pair, Math.max(selectedStructureExtreme, activeFvg.top) + bufferPrice);
 
+      // Proximal FVG entry fills reliably intraday; if live price is already in/at the FVG zone, activate immediately at market!
+      const proximalEntry = dir === 'BUY' ? activeFvg.top : activeFvg.bottom;
+      const execPrice = dir === 'BUY' ? liveAsk : liveBid;
+      const immediateZoneTol = Math.max(pipsToPrice(pair, Math.max(spreadPips * 1.5, 4)), m15Atr * 0.4);
+      const inImmediateZone =
+        dir === 'BUY'
+          ? execPrice <= activeFvg.top + immediateZoneTol && execPrice > stopLoss
+          : execPrice >= activeFvg.bottom - immediateZoneTol && execPrice < stopLoss;
+
+      const entryPrice = inImmediateZone ? roundPrice(pair, execPrice) : proximalEntry;
       const riskPrice = Math.abs(entryPrice - stopLoss);
       const riskPips = Number(priceToPips(pair, riskPrice).toFixed(1));
       const tp1 =
@@ -649,7 +711,7 @@ export function evaluatePairStrategy(input: EvaluatePairInput): EvaluatePairOutp
           ? roundPrice(pair, entryPrice + riskPrice * 3.0)
           : roundPrice(pair, entryPrice - riskPrice * 3.0);
 
-      // Verify FVG midpoint entry availability (price hasn't already invalidated SL or hit TP1)
+      // Verify entry availability (price hasn't invalidated SL or already hit TP1)
       const priceValidForEntry =
         dir === 'BUY'
           ? currentPrice > stopLoss && currentPrice < tp1
@@ -657,19 +719,19 @@ export function evaluatePairStrategy(input: EvaluatePairInput): EvaluatePairOutp
 
       if (!priceValidForEntry || riskPips < 4 || riskPips > 120) {
         classification = 'INVALID SETUP';
-        f4Detail = 'FVG midpoint entry invalidated by current price or risk bounds';
+        f4Detail = 'FVG entry invalidated by current price or risk bounds';
       } else {
         classification = selectedMode === 'M15_CONFIRMED' ? 'M15 CONFIRMED' : 'M5 CONFIRMED';
-        f4Detail = `${activeFvg.timeframe} BOS + ${activeFvg.sizePips}p FVG midpoint @ ${entryPrice}`;
+        f4Detail = `${activeFvg.timeframe} BOS + ${activeFvg.sizePips}p FVG ${inImmediateZone ? 'Market Active' : 'Limit'} @ ${entryPrice}`;
 
-        if (f5Passed && !existingActiveSignal) {
+        if (f5Passed) {
           newSignal = {
             id: `sig_${pair.replace('/', '')}_${nowMs}_${selectedMode}`,
             pair,
             direction: dir,
             classification,
             entryMode: selectedMode,
-            status: 'PENDING',
+            status: inImmediateZone ? 'ACTIVE' : 'PENDING',
             entryPrice,
             stopLoss,
             activeStopLoss: stopLoss,
@@ -683,6 +745,7 @@ export function evaluatePairStrategy(input: EvaluatePairInput): EvaluatePairOutp
             session,
             createdAt: nowMs,
             expiresAt: nowMs + PENDING_EXPIRATION_MS,
+            activatedAt: inImmediateZone ? nowMs : undefined,
             rationale: `H4 ${dir} trend · H1 OB (${f2.activeZone.impulseAtrRatio}x ATR) · ${sweep.method} · ${classification} FVG (${activeFvg.sizePips}p)`,
             orderBlock: f2.activeZone,
             fvg: activeFvg,
